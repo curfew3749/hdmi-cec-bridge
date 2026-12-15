@@ -1,0 +1,31 @@
+# Factory firmware: what the web installer flashes and what GitHub Actions builds.
+# It adds Wi-Fi provisioning and firmware updates on top of the core config.
+# After a user adopts the device, only hdmi-cec-bridge.yaml is imported.
+
+packages:
+  core: !include hdmi-cec-bridge.yaml
+
+esphome:
+  project:
+    name: curfew3749.hdmi-cec-bridge
+    version: dev  # replaced by the GitHub workflow with the release version
+
+dashboard_import:
+  package_import_url: github://curfew3749/hdmi-cec-bridge/hdmi-cec-bridge.yaml@main
+
+# Wi-Fi setup over Bluetooth (Home Assistant companion app / improv-wifi.com)
+improv_ble:
+  authorizer: none
+
+# Wi-Fi setup over USB from the web installer
+improv_serial:
+
+http_request:
+
+ota:
+  - platform: http_request
+
+update:
+  - platform: http_request
+    name: Firmware
+    source: https://curfew3749.github.io/hdmi-cec-bridge/firmware/hdmi-cec-bridge.manifest.json

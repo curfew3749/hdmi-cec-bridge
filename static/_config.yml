@@ -1,0 +1,3 @@
+title: HDMI-CEC Bridge
+description: Control your TV from Home Assistant over HDMI-CEC with a $5 ESP32-C3
+theme: jekyll-theme-slate

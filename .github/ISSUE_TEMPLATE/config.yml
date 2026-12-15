@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: TV compatibility report
+    url: https://github.com/curfew3749/hdmi-cec-bridge/discussions
+    about: Share a TV that works (or doesn't) in Discussions

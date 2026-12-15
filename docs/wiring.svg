@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" font-family="Helvetica, Arial, sans-serif">
+  <rect width="720" height="300" fill="#ffffff"/>
+  <!-- ESP32-C3 SuperMini -->
+  <rect x="40" y="50" width="220" height="200" rx="12" fill="#1f2a44"/>
+  <rect x="115" y="30" width="70" height="28" rx="6" fill="#9aa4b2"/>
+  <text x="150" y="49" font-size="12" text-anchor="middle" fill="#1f2a44">USB-C</text>
+  <text x="150" y="105" font-size="18" font-weight="bold" text-anchor="middle" fill="#ffffff">ESP32-C3</text>
+  <text x="150" y="127" font-size="14" text-anchor="middle" fill="#c9d1dd">SuperMini</text>
+  <circle cx="250" cy="165" r="6" fill="#f4c542"/><text x="238" y="170" font-size="14" text-anchor="end" fill="#ffffff">GPIO10</text>
+  <circle cx="250" cy="200" r="6" fill="#f4c542"/><text x="238" y="205" font-size="14" text-anchor="end" fill="#ffffff">GND</text>
+  <circle cx="250" cy="235" r="6" fill="#f4c542"/><text x="238" y="240" font-size="14" text-anchor="end" fill="#ffffff">5V</text>
+  <!-- HDMI connector -->
+  <path d="M470 60 h210 v150 l-25 40 h-160 l-25 -40 z" fill="#2b2b2b"/>
+  <text x="575" y="95" font-size="18" font-weight="bold" text-anchor="middle" fill="#ffffff">HDMI plug</text>
+  <text x="575" y="117" font-size="13" text-anchor="middle" fill="#bbbbbb">into a spare TV port</text>
+  <circle cx="480" cy="165" r="6" fill="#f4c542"/><text x="494" y="170" font-size="14" fill="#ffffff">Pin 13 · CEC</text>
+  <circle cx="480" cy="200" r="6" fill="#f4c542"/><text x="494" y="205" font-size="14" fill="#ffffff">Pin 17 · GND</text>
+  <circle cx="480" cy="235" r="6" fill="#f4c542"/><text x="494" y="240" font-size="14" fill="#ffffff">Pin 18 · +5V</text>
+  <!-- Wires -->
+  <line x1="256" y1="165" x2="474" y2="165" stroke="#2e86de" stroke-width="4"/>
+  <line x1="256" y1="200" x2="474" y2="200" stroke="#111111" stroke-width="4"/>
+  <line x1="256" y1="235" x2="474" y2="235" stroke="#e74c3c" stroke-width="4" stroke-dasharray="10 7"/>
+  <text x="365" y="157" font-size="13" text-anchor="middle" fill="#2e86de">CEC data</text>
+  <text x="365" y="192" font-size="13" text-anchor="middle" fill="#111111">ground</text>
+  <text x="365" y="227" font-size="13" text-anchor="middle" fill="#e74c3c">optional</text>
+  <text x="360" y="285" font-size="13" text-anchor="middle" fill="#555555">Power the ESP32 from a USB wall adapter. No resistors or level shifter needed.</text>
+</svg>

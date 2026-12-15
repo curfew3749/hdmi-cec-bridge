@@ -1,0 +1,88 @@
+blueprint:
+  name: HDMI-CEC Bridge - TV follows another device
+  description: |-
+    Turn the TV on and off over HDMI-CEC whenever another device turns on or off. For example: the TV follows your AV receiver, streaming box, a smart plug, or a "movie night" input boolean.
+
+    Needs an [HDMI-CEC Bridge](https://github.com/curfew3749/hdmi-cec-bridge)
+    flashed with ESPHome.
+  domain: automation
+  source_url: https://github.com/curfew3749/hdmi-cec-bridge/blob/main/blueprints/automation/tv_follows_device.yaml
+  author: curfew3749
+  homeassistant:
+    min_version: 2024.6.0
+  input:
+    leader:
+      name: Device to follow
+      description: >-
+        The TV mirrors this entity. "on", "playing", "paused", "idle" and
+        "home" count as on; "off", "standby" and "unavailable" count as off.
+      selector:
+        entity:
+          domain:
+            - media_player
+            - switch
+            - light
+            - binary_sensor
+            - input_boolean
+            - remote
+    tv_switch:
+      name: TV switch from the HDMI-CEC Bridge
+      selector:
+        entity:
+          integration: esphome
+          domain: switch
+    follow_on:
+      name: Turn the TV on
+      default: true
+      selector:
+        boolean: {}
+    follow_off:
+      name: Turn the TV off
+      default: true
+      selector:
+        boolean: {}
+    off_delay:
+      name: Delay before turning the TV off
+      description: Avoids switching the TV off during a quick restart of the device you follow.
+      default:
+        seconds: 10
+      selector:
+        duration: {}
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input leader
+    id: changed
+
+variables:
+  follow_on: !input follow_on
+  follow_off: !input follow_off
+  on_states: ["on", "playing", "paused", "idle", "buffering", "home"]
+  off_states: ["off", "standby", "unavailable"]
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.from_state is not none and trigger.to_state is not none }}"
+  - condition: template
+    value_template: >-
+      {{ (trigger.from_state.state in on_states) != (trigger.to_state.state in on_states) }}
+
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ follow_on and trigger.to_state.state in on_states }}"
+        sequence:
+          - service: switch.turn_on
+            target:
+              entity_id: !input tv_switch
+      - conditions:
+          - condition: template
+            value_template: "{{ follow_off and trigger.to_state.state in off_states }}"
+        sequence:
+          - delay: !input off_delay
+          - service: switch.turn_off
+            target:
+              entity_id: !input tv_switch

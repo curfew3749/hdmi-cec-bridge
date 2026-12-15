@@ -1,0 +1,34 @@
+name: Bug report
+description: Something isn't working with the HDMI-CEC Bridge
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What did you try, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: tv
+    attributes:
+      label: TV brand and model
+      placeholder: e.g. Vizio E55-E2
+    validations:
+      required: true
+  - type: textarea
+    id: chain
+    attributes:
+      label: HDMI setup
+      description: What is plugged in where? (bridge on TV input 2, receiver on input 1, ...)
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: Shown on the device page in Home Assistant, e.g. 26.12.1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: ESPHome logs while reproducing the problem. Turn on "Send CEC events" and include the "Last CEC message" values if you can.
+      render: txt

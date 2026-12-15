@@ -1,0 +1,462 @@
+# HDMI-CEC Bridge for Home Assistant
+# ESP32-C3 SuperMini + HDMI connector -> control your TV over HDMI-CEC.
+#
+# This is the core configuration. When you "Take control" / adopt the device
+# in the ESPHome Device Builder, this file is imported as a package, so you can
+# override any substitution below in your own YAML, for example:
+#
+#   substitutions:
+#     cec_pin: GPIO4
+#
+#   packages:
+#     hdmi_cec_bridge: github://curfew3749/hdmi-cec-bridge/hdmi-cec-bridge.yaml@main
+
+substitutions:
+  name: hdmi-cec-bridge
+  friendly_name: HDMI-CEC Bridge
+  # GPIO wired to HDMI pin 13 (CEC). GPIO10 is next to GND on the C3 SuperMini.
+  cec_pin: GPIO10
+  # Blue on-board LED of the C3 SuperMini (active low).
+  status_led_pin: GPIO8
+  # CEC logical address this bridge claims. 0xE ("free use") does not clash
+  # with a real playback device such as a streaming box (0x4) or receiver (0x5).
+  cec_address: "0xE"
+  # Device type announced with our physical address. 0x04 = playback device.
+  cec_device_type: "0x04"
+  # Name shown in the TV's CEC device list (max 14 ASCII characters).
+  osd_name: "HA CEC Bridge"
+  # Where volume / mute key presses are sent. 0x5 = audio system (AV receiver
+  # or soundbar). Use 0x0 to send them to the TV itself.
+  volume_target: "0x5"
+  # How often to ask the TV for its power state.
+  power_poll_interval: 30s
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  # One firmware for every bridge: the MAC suffix keeps names unique.
+  name_add_mac_suffix: true
+  min_version: 2026.11.0
+  on_boot:
+    # Run late in boot; CEC does not need Wi-Fi.
+    priority: -100
+    then:
+      - delay: 5s
+      - script.execute: cec_report_physical_address
+      - delay: 1s
+      - script.execute: cec_poll_tv_power
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  actions:
+    # Send any CEC frame from Home Assistant, e.g.
+    #   action: esphome.hdmi_cec_bridge_XXXXXX_send_command
+    #   data: { destination: 0, data: [0x36] }
+    - action: send_command
+      variables:
+        destination: int
+        data: int[]
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return (uint8_t) destination;
+            data: !lambda return std::vector<uint8_t>(data.begin(), data.end());
+    # Press a remote-control key (CEC "UI command" code), e.g. 0x41 = volume up
+    - action: send_key
+      variables:
+        destination: int
+        key_code: int
+      then:
+        - script.execute:
+            id: cec_key_press
+            destination: !lambda return destination;
+            key_code: !lambda return key_code;
+
+ota:
+  - platform: esphome
+
+wifi:
+  # The C3 SuperMini antenna is poorly matched; full power often fails to
+  # connect ("Auth Expired"). 8.5dB is the usual fix.
+  output_power: 8.5dB
+  # Fallback hotspot for Wi-Fi setup if no network is configured.
+  ap:
+
+captive_portal:
+
+status_led:
+  pin:
+    number: ${status_led_pin}
+    inverted: true
+    # The SuperMini's own LED is on this strapping pin; that's fine.
+    ignore_strapping_warning: true
+
+globals:
+  # Last power state reported by the TV:
+  # 0 = on, 1 = standby, 2 = turning on, 3 = turning off, 0xFF = unknown
+  - id: tv_power_status
+    type: uint8_t
+    restore_value: false
+    initial_value: "0xFF"
+  # millis() of the last power report, to detect a TV that stopped answering
+  - id: tv_power_last_seen
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Last received frame, shared between the logging lambda and the HA event
+  - id: cec_last_source
+    type: int
+  - id: cec_last_destination
+    type: int
+  - id: cec_last_opcode
+    type: int
+  - id: cec_last_data
+    type: std::string
+
+# ---------------------------------------------------------------------------
+# HDMI-CEC bus (native ESPHome component, 2026.11+)
+# ---------------------------------------------------------------------------
+hdmi_cec:
+  id: cec
+  pin: ${cec_pin}
+  address: ${cec_address}
+  on_message:
+    # --- Log every frame we see to the "Last CEC message" sensor --------------
+    - then:
+        - lambda: |-
+            std::string hex;
+            char buf[4];
+            for (size_t i = 0; i < data.size(); i++) {
+              snprintf(buf, sizeof(buf), i ? ":%02X" : "%02X", data[i]);
+              hex += buf;
+            }
+            char head[8];
+            snprintf(head, sizeof(head), "%X>%X ", source, destination);
+            id(cec_last_message).publish_state(std::string(head) + (hex.empty() ? "(poll)" : hex));
+            id(cec_last_opcode) = data.empty() ? -1 : data[0];
+            id(cec_last_source) = source;
+            id(cec_last_destination) = destination;
+            id(cec_last_data) = hex;
+        - if:
+            condition:
+              switch.is_on: forward_events
+            then:
+              - homeassistant.event:
+                  event: esphome.hdmi_cec_message
+                  data:
+                    device: ${name}
+                    source: !lambda return id(cec_last_source);
+                    destination: !lambda return id(cec_last_destination);
+                    opcode: !lambda return id(cec_last_opcode);
+                    data: !lambda return id(cec_last_data);
+
+    # --- Answer the discovery questions TVs ask ------------------------------
+    # The native component leaves these to the configuration.
+
+    # <Give Physical Address> -> broadcast <Report Physical Address>
+    - opcode: 0x83
+      then:
+        - script.execute: cec_report_physical_address
+
+    # <Give OSD Name> -> <Set OSD Name>
+    - opcode: 0x46
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return source;
+            data: !lambda |-
+              std::string name = "${osd_name}";
+              if (name.size() > 14) name.resize(14);
+              std::vector<uint8_t> out{0x47};
+              out.insert(out.end(), name.begin(), name.end());
+              return out;
+
+    # <Give Device Vendor ID> -> broadcast <Device Vendor ID> (unregistered)
+    - opcode: 0x8C
+      then:
+        - hdmi_cec.send:
+            destination: 0xF
+            data: [0x87, 0x00, 0x00, 0x00]
+
+    # <Get CEC Version> -> <CEC Version> 1.4
+    - opcode: 0x9F
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return source;
+            data: [0x9E, 0x05]
+
+    # <Give Device Power Status> -> <Report Power Status> "on"
+    - opcode: 0x8F
+      then:
+        - if:
+            condition:
+              lambda: return source != ${cec_address};
+            then:
+              - hdmi_cec.send:
+                  destination: !lambda return source;
+                  data: [0x90, 0x00]
+
+    # --- Track the TV's power state -------------------------------------------
+
+    # <Report Power Status> from the TV (answer to our poll)
+    - source: 0x0
+      opcode: 0x90
+      then:
+        - lambda: |-
+            if (data.size() >= 2) {
+              id(tv_power_status) = data[1];
+              id(tv_power_last_seen) = millis();
+              id(tv_power).publish_state(data[1] == 0x00 || data[1] == 0x02);
+            }
+
+    # <Standby> broadcast (someone turned everything off) or sent by the TV
+    - opcode: 0x36
+      then:
+        - lambda: |-
+            id(tv_power_status) = 0x01;
+            id(tv_power).publish_state(false);
+        - delay: 3s
+        - script.execute: cec_poll_tv_power
+
+    # <Active Source> / <Routing Change> / <Image View On> usually mean the TV
+    # is (or is about to be) on. Check rather than guess.
+    - opcode: 0x82
+      then:
+        - delay: 2s
+        - script.execute: cec_poll_tv_power
+    - opcode: 0x80
+      then:
+        - delay: 2s
+        - script.execute: cec_poll_tv_power
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+script:
+  # Broadcast <Report Physical Address> [AB CD] [device type]
+  # Physical address = TV input . receiver input . 0 . 0
+  - id: cec_report_physical_address
+    mode: restart
+    then:
+      - hdmi_cec.send:
+          destination: 0xF
+          data: !lambda |-
+            uint8_t tv = (uint8_t) id(tv_hdmi_input).state;
+            uint8_t avr = (uint8_t) id(avr_hdmi_input).state;
+            return std::vector<uint8_t>{0x84, (uint8_t) ((tv << 4) | avr), 0x00, ${cec_device_type}};
+
+  # Ask the TV for its power state; mark it unknown if it stops answering.
+  - id: cec_poll_tv_power
+    mode: restart
+    then:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x8F]
+      - delay: 3s
+      - lambda: |-
+          if (id(tv_power_last_seen) != 0 &&
+              millis() - id(tv_power_last_seen) > 5 * 60 * 1000UL) {
+            id(tv_power_status) = 0xFF;
+          }
+
+  # Press-and-release of a remote-control key (User Control Pressed/Released)
+  - id: cec_key_press
+    mode: queued
+    parameters:
+      destination: int
+      key_code: int
+    then:
+      - hdmi_cec.send:
+          destination: !lambda return (uint8_t) destination;
+          data: !lambda return std::vector<uint8_t>{0x44, (uint8_t) key_code};
+      - delay: 100ms
+      - hdmi_cec.send:
+          destination: !lambda return (uint8_t) destination;
+          data: [0x45]
+
+interval:
+  - interval: ${power_poll_interval}
+    then:
+      - script.execute: cec_poll_tv_power
+
+# ---------------------------------------------------------------------------
+# Home Assistant entities
+# ---------------------------------------------------------------------------
+switch:
+  - platform: template
+    id: tv_power
+    name: "TV"
+    icon: mdi:television
+    # State comes from the TV's own power reports.
+    optimistic: false
+    turn_on_action:
+      # <Image View On>, then <Text View On> for TVs that ignore the first.
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x04]
+      - delay: 500ms
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x0D]
+      - switch.template.publish:
+          id: tv_power
+          state: ON
+      - delay: 8s
+      - script.execute: cec_poll_tv_power
+    turn_off_action:
+      - if:
+          condition:
+            switch.is_on: standby_all
+          then:
+            # Broadcast <Standby>: TV, receiver and other CEC devices sleep.
+            - hdmi_cec.send:
+                destination: 0xF
+                data: [0x36]
+          else:
+            - hdmi_cec.send:
+                destination: 0x0
+                data: [0x36]
+      - switch.template.publish:
+          id: tv_power
+          state: OFF
+      - delay: 8s
+      - script.execute: cec_poll_tv_power
+
+  - platform: template
+    id: standby_all
+    name: "Turn off all devices with TV"
+    icon: mdi:power-sleep
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+  - platform: template
+    id: forward_events
+    name: "Send CEC events to Home Assistant"
+    icon: mdi:broadcast
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+button:
+  - platform: template
+    name: "Volume up"
+    icon: mdi:volume-plus
+    on_press:
+      - script.execute:
+          id: cec_key_press
+          destination: ${volume_target}
+          key_code: 0x41
+
+  - platform: template
+    name: "Volume down"
+    icon: mdi:volume-minus
+    on_press:
+      - script.execute:
+          id: cec_key_press
+          destination: ${volume_target}
+          key_code: 0x42
+
+  - platform: template
+    name: "Mute"
+    icon: mdi:volume-mute
+    on_press:
+      - script.execute:
+          id: cec_key_press
+          destination: ${volume_target}
+          key_code: 0x43
+
+  - platform: template
+    name: "Refresh TV state"
+    icon: mdi:refresh
+    entity_category: diagnostic
+    on_press:
+      - script.execute: cec_poll_tv_power
+
+  - platform: template
+    name: "Announce to TV"
+    icon: mdi:bullhorn
+    entity_category: diagnostic
+    on_press:
+      - script.execute: cec_report_physical_address
+
+  - platform: restart
+    name: "Restart"
+    entity_category: config
+    disabled_by_default: true
+
+  - platform: factory_reset
+    name: "Factory reset"
+    entity_category: diagnostic
+    disabled_by_default: true
+
+number:
+  # Which HDMI input on the TV the bridge (or your receiver) is plugged into.
+  - platform: template
+    id: tv_hdmi_input
+    name: "TV HDMI input"
+    icon: mdi:video-input-hdmi
+    entity_category: config
+    mode: box
+    min_value: 1
+    max_value: 8
+    step: 1
+    initial_value: 2
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: cec_report_physical_address
+
+  # If the bridge is plugged into an AV receiver, its input number; 0 if the
+  # bridge is plugged straight into the TV.
+  - platform: template
+    id: avr_hdmi_input
+    name: "Receiver HDMI input (0 = direct to TV)"
+    icon: mdi:audio-video
+    entity_category: config
+    mode: box
+    min_value: 0
+    max_value: 8
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+    on_value:
+      - script.execute: cec_report_physical_address
+
+text_sensor:
+  - platform: template
+    id: cec_last_message
+    name: "Last CEC message"
+    icon: mdi:message-text
+    entity_category: diagnostic
+
+  - platform: template
+    name: "TV power state"
+    icon: mdi:television-classic
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      switch (id(tv_power_status)) {
+        case 0x00: return {"on"};
+        case 0x01: return {"standby"};
+        case 0x02: return {"turning on"};
+        case 0x03: return {"turning off"};
+        default: return {"unknown"};
+      }
+
+  - platform: template
+    name: "CEC physical address"
+    icon: mdi:sitemap
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%d.%d.0.0",
+               (int) id(tv_hdmi_input).state, (int) id(avr_hdmi_input).state);
+      return {buf};
